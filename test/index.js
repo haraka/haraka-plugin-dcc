@@ -204,6 +204,48 @@ describe('dcc_data_post', () => {
     assert.deepEqual(args, [])
   })
 
+  it(
+    'CONT when dccifd trickles past the hook timeout',
+    { timeout: 5000 },
+    async () => {
+      await primeTxn()
+      const sockets = []
+      server = net.createServer((s) => {
+        sockets.push(s)
+        s.on('error', () => {})
+        const timer = setInterval(() => s.write('X'), 100)
+        s.on('close', () => clearInterval(timer))
+      })
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      t.plugin.connect_opts = { host: '127.0.0.1', port: server.address().port }
+      t.plugin.timeout = 1
+      const started = Date.now()
+      const args = await run()
+      for (const s of sockets) s.destroy()
+      assert.deepEqual(args, [])
+      assert.ok(Date.now() - started < 1000)
+    },
+  )
+
+  it('CONT when the transaction ends while the request is built', async () => {
+    await primeTxn()
+    const port = await startDccifd('A\nA\n\n')
+    t.plugin.connect_opts = { host: '127.0.0.1', port }
+    const txn = t.connection.transaction
+    const build = t.plugin.get_request_headers
+    t.plugin.get_request_headers = function (...args) {
+      const headers = build.apply(this, args)
+      t.connection.transaction = null
+      return headers
+    }
+    const errors = []
+    t.connection.logerror = (plugin, msg) => errors.push(msg)
+    const args = await run()
+    assert.deepEqual(args, [])
+    assert.deepEqual(errors, [])
+    assert.equal(txn.results.get('dcc'), undefined)
+  })
+
   it('decodes a UTF-8 character split across reads', async () => {
     await primeTxn()
     const reply = Buffer.from('A\nA\n\nX-DCC-Test: café\n')

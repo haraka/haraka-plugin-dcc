@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix: decode UTF-8 split across reads
 - fix: no throw if the txn ends during the write
 - fix: leave a stream another plugin is piping
+- fix: dccifd deadline is total, not idle time
 - config: drop the path=host:port example
 
 ### [1.1.1] - 2026-06-20

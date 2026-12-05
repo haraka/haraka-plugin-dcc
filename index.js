@@ -189,7 +189,17 @@ export function query_dccifd(connection, training) {
     let client
     let piping = false
 
+    // A deadline, not an inactivity timeout: a trickling dccifd must not
+    // hold the hook past Haraka's own timeout. A second short of it, or
+    // half of it when that is shorter.
+    const hook_ms = (this.timeout || 30) * 1000
+    const timer = setTimeout(
+      () => finish(new Error('dccifd timed out')),
+      Math.max(hook_ms - 1000, hook_ms / 2),
+    )
+
     const finish = (err) => {
+      clearTimeout(timer)
       // unpipe() before destroy(): haraka/message-stream#22. Only our own
       // pipe: if pipe() threw, the stream belongs to someone else.
       if (piping) txn.message_stream.unpipe()
@@ -216,8 +226,6 @@ export function query_dccifd(connection, training) {
     })
 
     client.setEncoding('utf8')
-    client.setTimeout(Math.max(1, (this.timeout || 30) - 1) * 1000)
-    client.on('timeout', () => finish(new Error('dccifd timed out')))
     client.on('error', finish)
     client.on('data', (chunk) => {
       response += chunk
