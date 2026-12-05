@@ -225,6 +225,21 @@ describe('dcc_data_post', () => {
     )
   })
 
+  it('leaves a stream that is already piping alone', async () => {
+    await primeTxn()
+    const port = await startDccifd('A\nA\n\n')
+    t.plugin.connect_opts = { host: '127.0.0.1', port }
+    const stream = t.connection.transaction.message_stream
+    let unpipes = 0
+    stream.pipe = () => {
+      throw new Error('Cannot pipe while currently piping')
+    }
+    stream.unpipe = () => unpipes++
+    const args = await run()
+    assert.deepEqual(args, [])
+    assert.equal(unpipes, 0)
+  })
+
   it('CONT immediately when there is no transaction', async () => {
     t.plugin = makePlugin('dcc')
     const connection = makeConnection() // no transaction

@@ -187,10 +187,12 @@ export function query_dccifd(connection, training) {
   return new Promise((resolve, reject) => {
     let response = ''
     let client
+    let piping = false
 
     const finish = (err) => {
-      // unpipe() before destroy(): haraka/message-stream#22
-      txn.message_stream?.unpipe()
+      // unpipe() before destroy(): haraka/message-stream#22. Only our own
+      // pipe: if pipe() threw, the stream belongs to someone else.
+      if (piping) txn.message_stream.unpipe()
       if (client && !client.destroyed) client.destroy()
       if (err) reject(err)
       else resolve(response)
@@ -203,7 +205,13 @@ export function query_dccifd(connection, training) {
       client.write(this.get_request_headers(connection, training), (err) => {
         if (err) return // the 'error' handler finishes
         if (!connection.transaction) return finish()
-        connection.transaction.message_stream.pipe(client)
+        try {
+          // throws if the stream is already being piped
+          connection.transaction.message_stream.pipe(client)
+          piping = true
+        } catch (err) {
+          finish(err)
+        }
       })
     })
 
