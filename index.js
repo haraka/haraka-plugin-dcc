@@ -208,8 +208,7 @@ export function query_dccifd(connection, training) {
       else resolve(response)
     }
 
-    // throws, so rejects, when dcc.ini names no dccifd
-    client = net.createConnection(this.connect_opts, () => {
+    const on_connect = () => {
       if (!connection.transaction) return finish()
       connection.logdebug(this, 'connected to dcc')
       client.write(this.get_request_headers(connection, training), (err) => {
@@ -223,8 +222,14 @@ export function query_dccifd(connection, training) {
           finish(err)
         }
       })
-    })
+    }
 
+    try {
+      client = net.createConnection(this.connect_opts, on_connect)
+    } catch (err) {
+      // dcc.ini names no dccifd
+      return finish(err)
+    }
     client.setEncoding('utf8')
     client.on('error', finish)
     client.on('data', (chunk) => {

@@ -192,6 +192,16 @@ describe('dcc_data_post', () => {
     assert.deepEqual(args, [])
   })
 
+  it('leaves no timer behind when dcc.ini names no dccifd', async () => {
+    await primeTxn()
+    t.plugin.connect_opts = { host: undefined, port: undefined }
+    const timers = () =>
+      process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+    const before = timers()
+    await run()
+    assert.equal(timers(), before)
+  })
+
   it('CONT when dccifd never answers', async () => {
     await primeTxn()
     const silent = []
