@@ -4,6 +4,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+### [2.0.0] - 2026-12-05
+
+- change: convert to ESM, require Node 24+
+- change: exports map; no deep imports
+- feat: .d.ts generated from JSDoc
+- feat: query_dccifd() returns a promise
+- fix: no dccifd in dcc.ini: log and continue
+- fix: time out a dccifd that never answers
+- fix: decode UTF-8 split across reads
+- fix: no throw if the txn ends during the write
+- fix: leave a stream another plugin is piping
+- fix: dccifd deadline is total, not idle time
+- config: drop the path=host:port example
+
 ### [1.1.1] - 2026-06-20
 
 - fix(dcc_data_post): gate on missing txn, 3x
@@ -49,3 +63,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 [1.0.2]: https://github.com/haraka/haraka-plugin-dcc/releases/tag/v1.0.2
 [1.1.0]: https://github.com/haraka/haraka-plugin-dcc/releases/tag/v1.1.0
 [1.1.1]: https://github.com/haraka/haraka-plugin-dcc/releases/tag/v1.1.1
+[2.0.0]: https://github.com/haraka/haraka-plugin-dcc/releases/tag/v2.0.0
