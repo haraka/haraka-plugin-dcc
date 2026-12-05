@@ -1,16 +1,16 @@
 // dcc client
 // http://www.dcc-servers.net/dcc/dcc-tree/dccifd.html
 
-const net = require('node:net')
+import net from 'node:net'
 
-exports.register = function () {
+export function register() {
   this.load_dcc_ini()
   // explicit hook (not magic hook_data_post) so the plugin can be inherited;
   // don't rename. guarded so inheritors don't re-register. haraka/Haraka#3604
   if (this.name === 'dcc') this.register_hook('data_post', 'dcc_data_post')
 }
 
-exports.load_dcc_ini = function () {
+export function load_dcc_ini() {
   this.cfg = this.config.get('dcc.ini', () => {
     this.load_dcc_ini()
   })
@@ -19,12 +19,12 @@ exports.load_dcc_ini = function () {
 
 // Resolve the dccifd connection target once per (re)load, not per message: a
 // unix socket `path`, else `host`/`port`. haraka/Haraka#3604
-exports.set_connect_opts = function () {
+export function set_connect_opts() {
   const c = this.cfg.dccifd ?? {}
   this.connect_opts = c.path ? { path: c.path } : { host: c.host, port: c.port }
 }
 
-exports.get_host = function (host) {
+export function get_host(host) {
   switch (host) {
     case 'Unknown':
     case 'NXDOMAIN':
@@ -36,13 +36,13 @@ exports.get_host = function (host) {
   }
 }
 
-exports.should_train = function (txn) {
+export function should_train(txn) {
   if (txn.notes.training_mode && txn.notes.training_mode === 'spam')
     return ' spam'
   return ''
 }
 
-exports.human_result = function (code) {
+export function human_result(code) {
   switch (code) {
     case 'A':
       return 'Accept'
@@ -57,7 +57,7 @@ exports.human_result = function (code) {
   }
 }
 
-exports.get_result = function (c, result) {
+export function get_result(c, result) {
   const plugin = this
 
   // Get result code
@@ -80,7 +80,7 @@ exports.get_result = function (c, result) {
   return result
 }
 
-exports.human_disposition = function (code) {
+export function human_disposition(code) {
   switch (code) {
     case 'A':
       return 'Accept'
@@ -91,7 +91,7 @@ exports.human_disposition = function (code) {
   }
 }
 
-exports.get_disposition = function (c, disposition) {
+export function get_disposition(c, disposition) {
   const plugin = this
 
   switch (disposition) {
@@ -107,7 +107,7 @@ exports.get_disposition = function (c, disposition) {
   return disposition
 }
 
-exports.get_request_headers = function (conn, training) {
+export function get_request_headers(conn, training) {
   const txn = conn.transaction
   const host = this.get_host(conn.remote.host)
 
@@ -127,7 +127,7 @@ exports.get_request_headers = function (conn, training) {
   return headers + '\n\n'
 }
 
-exports.get_response_headers = function (c, rl) {
+export function get_response_headers(c, rl) {
   // Read headers
   const headers = []
   for (let i = 0; i < rl.length; i++) {
@@ -153,64 +153,74 @@ exports.get_response_headers = function (c, rl) {
   return headers
 }
 
-exports.dcc_data_post = function (next, connection) {
-  const plugin = this
+export async function dcc_data_post(next, connection) {
   const txn = connection.transaction
   if (!txn) return next()
 
-  // Fix-up rDNS for DCC
-  const training = plugin.should_train(txn)
-  let response = ''
-  let client
-
-  // Idempotent terminal handler: error and end can both fire, so guard next().
-  // unpipe() before destroy() — see haraka/message-stream#22.
-  let calledNext = false
-  const nextOnce = (code, msg) => {
-    if (txn?.message_stream) txn.message_stream.unpipe()
-    if (client && !client.destroyed) client.destroy()
-    if (calledNext) return
-    calledNext = true
-    return code ? next(code, msg) : next()
+  const training = this.should_train(txn)
+  let response
+  try {
+    response = await this.query_dccifd(connection, training)
+  } catch (err) {
+    connection.logerror(this, err.message)
+    return next()
   }
 
-  function onConnect() {
-    // the transaction can vanish during the async connect; building headers
-    // without it throws here, which would crash the worker (not caught by the
-    // plugin runner). Bail to CONT instead.
-    if (!connection.transaction) return nextOnce()
-    connection.logdebug(plugin, 'connected to dcc')
-
-    this.write(plugin.get_request_headers(connection, training), () => {
-      connection.transaction.message_stream.pipe(client)
-    })
+  if (!connection.transaction) return next() // client gone
+  const parsed = this.parse_dcc(connection, response)
+  if (!parsed) {
+    connection.logwarn(this, `invalid response: ${response}`)
+    return next()
   }
+  connection.logdebug(this, `got response: ${response}`)
+  next(...this.handle_dcc(connection, parsed, training))
+}
 
-  client = net.createConnection(plugin.connect_opts, onConnect)
+/**
+ * Sends the transaction to dccifd.
+ * @param {object} connection
+ * @param {string} training ' spam' to report the message as spam, else ''
+ * @returns {Promise<string>} dccifd's response; '' if the transaction went away
+ */
+export function query_dccifd(connection, training) {
+  const txn = connection.transaction
+  return new Promise((resolve, reject) => {
+    let response = ''
+    let client
 
-  client
-    .on('error', function (err) {
-      connection.logerror(plugin, err.message)
-      nextOnce()
+    const finish = (err) => {
+      // unpipe() before destroy(): haraka/message-stream#22
+      txn.message_stream?.unpipe()
+      if (client && !client.destroyed) client.destroy()
+      if (err) reject(err)
+      else resolve(response)
+    }
+
+    // throws, so rejects, when dcc.ini names no dccifd
+    client = net.createConnection(this.connect_opts, () => {
+      if (!connection.transaction) return finish()
+      connection.logdebug(this, 'connected to dcc')
+      client.write(this.get_request_headers(connection, training), (err) => {
+        if (err) return // the 'error' handler finishes
+        if (!connection.transaction) return finish()
+        connection.transaction.message_stream.pipe(client)
+      })
     })
-    .on('data', function (chunk) {
-      response += chunk.toString('utf8')
+
+    client.setEncoding('utf8')
+    client.setTimeout(Math.max(1, (this.timeout || 30) - 1) * 1000)
+    client.on('timeout', () => finish(new Error('dccifd timed out')))
+    client.on('error', finish)
+    client.on('data', (chunk) => {
+      response += chunk
     })
-    .on('end', function () {
-      if (!connection.transaction) return nextOnce() // client gone
-      const parsed = plugin.parse_dcc(connection, response)
-      if (!parsed) {
-        connection.logwarn(plugin, `invalid response: ${response}`)
-        return nextOnce()
-      }
-      connection.logdebug(plugin, 'got response: ' + response)
-      nextOnce(...plugin.handle_dcc(connection, parsed, training))
-    })
+    client.on('end', () => finish())
+  })
 }
 
 // parse a raw dccifd response into { result, disposition, headers }
 // reusable by inheriting plugins, see haraka/Haraka#3604
-exports.parse_dcc = function (connection, raw) {
+export function parse_dcc(connection, raw) {
   if (!connection.transaction) return null
   const rl = String(raw).split('\n')
   if (rl.length < 2) return null
@@ -222,7 +232,7 @@ exports.parse_dcc = function (connection, raw) {
 
 // annotate the transaction with a parsed DCC result. I/O-free, reusable by
 // inheriting plugins, see haraka/Haraka#3604
-exports.handle_dcc = function (connection, parsed, training) {
+export function handle_dcc(connection, parsed, training) {
   if (!connection.transaction || !parsed) return []
   connection.transaction.results.add(this, {
     training: training ? true : false,
