@@ -133,18 +133,17 @@ describe('handle_dcc', () => {
 describe('dcc_data_post', () => {
   let server
 
-  const primeTxn = () =>
-    new Promise((done) => {
-      t.plugin = makePlugin('dcc')
-      t.connection = makeConnection({ withTxn: true })
-      const txn = t.connection.transaction
-      txn.mail_from = { address: 'm@example.com' }
-      txn.rcpt_to = [{ address: 'r@example.com' }]
-      txn.message_stream.add_line('Subject: hi\r\n')
-      txn.message_stream.add_line('\r\n')
-      txn.message_stream.add_line('body\r\n')
-      txn.message_stream.add_line_end(done)
-    })
+  const primeTxn = async () => {
+    t.plugin = makePlugin('dcc')
+    t.connection = makeConnection({ withTxn: true })
+    const txn = t.connection.transaction
+    txn.mail_from = { address: 'm@example.com' }
+    txn.rcpt_to = [{ address: 'r@example.com' }]
+    txn.message_stream.add_line('Subject: hi\r\n')
+    txn.message_stream.add_line('\r\n')
+    txn.message_stream.add_line('body\r\n')
+    await txn.message_stream.add_line_end()
+  }
 
   const startDccifd = (reply) =>
     new Promise((resolve) => {
